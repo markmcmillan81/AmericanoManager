@@ -211,5 +211,6 @@ body.typing .tabbar { display: none; }
 .hub-btn.new .hub-title { color: var(--accent); }
 /* bottom tabs: solid bar flush to the bottom edge; the page stops just above it, so nothing shows behind or below */
 .tabbar { left: 0; right: 0; bottom: 0; border: 0; border-top: 2px solid var(--accent); border-radius: 0; background: #000; backdrop-filter: none;
-  padding: 8px 12px calc(env(safe-area-inset-bottom) + 8px); box-shadow: 0 -8px 20px rgba(0,0,0,.7); }
-body.has-tabbar main { padding-bottom: calc(env(safe-area-inset-bottom) + 84px); }
+  padding: 8px 12px calc(env(safe-area-inset-bottom) + 54px); box-shadow: 0 -8px 20px rgba(0,0,0,.7); }
+/* the 54px strip under the buttons is where the "Powered by Netlify" badge sits, so it never covers them */
+body.has-tabbar main { padding-bottom: calc(env(safe-area-inset-bottom) + 130px); }
