@@ -209,7 +209,7 @@ body.typing .tabbar { display: none; }
 
 /* home menu: one style for every button; New tournament stands out by its yellow lettering */
 .hub-btn.new .hub-title { color: var(--accent); }
-/* bottom tabs float clear of the "Powered by Netlify" badge in the corner */
-.tabbar { left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 58px); border: 2px solid var(--accent); border-radius: 16px;
-  padding: 6px; box-shadow: 0 6px 24px rgba(0,0,0,.6); }
-body.has-tabbar main { padding-bottom: calc(env(safe-area-inset-bottom) + 190px); }
+/* bottom tabs: solid bar flush to the bottom edge; the page stops just above it, so nothing shows behind or below */
+.tabbar { left: 0; right: 0; bottom: 0; border: 0; border-top: 2px solid var(--accent); border-radius: 0; background: #000; backdrop-filter: none;
+  padding: 8px 12px calc(env(safe-area-inset-bottom) + 8px); box-shadow: 0 -8px 20px rgba(0,0,0,.7); }
+body.has-tabbar main { padding-bottom: calc(env(safe-area-inset-bottom) + 84px); }
