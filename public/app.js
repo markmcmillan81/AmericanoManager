@@ -399,13 +399,13 @@ function renderTournament(id) {
       ${needNext && isAdmin() ? `<button class="btn primary big" data-act="next-round" data-id="${t.id}">Draw round ${t.rounds.length + 1}</button>` : ""}
       ${pending}
       ${t.imported ? `<p class="small muted" style="margin-top:20px">Imported from the old app${t.oldTitle && t.oldTitle !== "Tournament" ? ` (originally “${esc(t.oldTitle)}”)` : ""}.</p>` : ""}
-      ${isAdmin() && !t.imported ? `<h2>Admin</h2><div class="row">
-        ${t.status === "live" ? `<button class="btn ${allDone ? "primary" : ""}" data-act="finish" data-id="${t.id}">Finish &amp; save result</button>
-          <button class="btn ghost" data-act="add-round" data-id="${t.id}">+ Add a round</button>
+      ${isAdmin() && !t.imported ? `<h2>Admin</h2><div class="admin-grid">
+        ${t.status === "live" ? `<button class="btn ${allDone ? "primary" : "ghost"}" data-act="finish" data-id="${t.id}">Finish &amp; save</button>
+          <button class="btn ghost" data-act="add-round" data-id="${t.id}">+ Add round</button>
           <button class="btn ghost" data-act="swap-open" data-id="${t.id}">Change player</button>
           <button class="btn ghost" data-act="rm-open" data-id="${t.id}">Remove player</button>`
-          : `<button class="btn ghost" data-act="reopen" data-id="${t.id}">Reopen to edit scores</button>`}
-        <button class="btn danger" data-act="delete" data-id="${t.id}">Delete</button></div>` : ""}
+          : `<button class="btn ghost" data-act="reopen" data-id="${t.id}">Reopen scores</button>`}
+        <button class="btn danger ${t.status === "live" ? "wide" : ""}" data-act="delete" data-id="${t.id}">Delete tournament</button></div>` : ""}
       <p class="small muted" style="margin-top:20px">Share this page: <a href="${location.href}">${esc(location.href)}</a></p>
     </div>
     <div id="pane-standings" ${tab === "standings" ? "" : "hidden"}>${standingsPane(t)}</div>
@@ -549,7 +549,7 @@ document.addEventListener("keydown", (e) => {
 function sideNames(t, side, ri) {
   const playing = side.filter((x) => !isOut(t, x, ri));
   return side.map((x) => isOut(t, x, ri) ? `<s class="outname">${esc(t.players[x])}</s>`
-    : `${esc(t.players[x])}${playing.length === 1 && side.length === 2 ? ` <span class="solo">solo</span>` : ""}`).join("<br>");
+    : esc(t.players[x])).join("<br>");
 }
 // Footnotes for removed players, plus the admin switch for counting 2 v 1 matches
 function outNotes(t) {

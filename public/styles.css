@@ -217,7 +217,11 @@ body.has-tabbar main { padding-bottom: calc(env(safe-area-inset-bottom) + 110px)
 
 /* removed players */
 .outname { color: var(--muted); opacity: .7; }
-.solo { font-size: 11px; font-weight: 800; color: var(--accent); text-transform: uppercase; letter-spacing: .04em; }
 td.outrow, .outrow { color: #ff6b6b !important; }
 .chip.outchip { border-color: #ff6b6b; }
 .footnote { margin-top: 8px; line-height: 1.5; }
+
+/* admin buttons: equal-sized 2-column grid; Delete runs full width underneath on a live tournament */
+.admin-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.admin-grid .btn { width: 100%; min-height: 52px; padding: 12px 8px; }
+.admin-grid .btn.wide { grid-column: 1 / -1; }
