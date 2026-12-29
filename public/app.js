@@ -1,10 +1,10 @@
 import {
   MIN_PLAYERS, MAX_PLAYERS, validateSetup, recommendedRounds, fairStops, cycleInfo, buildInitialRounds,
   matchDone, roundDone, sittingOut, standings, nextMexicanoRound, meetings, winnersOf, careerStats, shuffle,
-  headToHead, matchPct, ptsPct,
+  headToHead, matchPct, ptsPct, outRounds, isOut, fullyOut, partialOut, noShows, matchExcluded, roundsLabel,
 } from "./scheduler.js";
 
-const APP_VERSION = "28 Dec 12:55"; // bump on every release so phones can show which version they're running
+const APP_VERSION = "29 Dec 11:00"; // bump on every release so phones can show which version they're running
 
 // ============ state ============
 const $app = document.getElementById("app");
@@ -376,9 +376,10 @@ function renderTournament(id) {
         const done = matchDone(m);
         const aw = done && m.sa > m.sb, bw = done && m.sb > m.sa;
         return `<div class="match" id="m${ri}-${mi}"><div class="court">Court ${m.court}</div>
-          <div class="side ${aw ? "win" : ""}">${m.a.map((x) => esc(t.players[x])).join("<br>")}</div>
+          <div class="side ${aw ? "win" : ""}">${sideNames(t, m.a, ri)}</div>
           <div class="score">${scoreBox(m, ri, mi, "a")}${scoreBox(m, ri, mi, "b")}</div>
-          <div class="side b ${bw ? "win" : ""}">${m.b.map((x) => esc(t.players[x])).join("<br>")}</div></div>`;
+          <div class="side b ${bw ? "win" : ""}">${sideNames(t, m.b, ri)}</div>
+          ${matchExcluded(t, m, ri) ? `<div class="court" style="text-align:center">2 v 1 — not counted in the result</div>` : ""}</div>`;
       }).join("")}
       ${sit.length ? `<div class="sitting">Sitting out: ${sit.map((s) => esc(t.players[s])).join(", ")}</div>` : ""}
     </div>`;
@@ -401,7 +402,8 @@ function renderTournament(id) {
       ${isAdmin() && !t.imported ? `<h2>Admin</h2><div class="row">
         ${t.status === "live" ? `<button class="btn ${allDone ? "primary" : ""}" data-act="finish" data-id="${t.id}">Finish &amp; save result</button>
           <button class="btn ghost" data-act="add-round" data-id="${t.id}">+ Add a round</button>
-          <button class="btn ghost" data-act="swap-open" data-id="${t.id}">Change player</button>`
+          <button class="btn ghost" data-act="swap-open" data-id="${t.id}">Change player</button>
+          <button class="btn ghost" data-act="rm-open" data-id="${t.id}">Remove player</button>`
           : `<button class="btn ghost" data-act="reopen" data-id="${t.id}">Reopen to edit scores</button>`}
         <button class="btn danger" data-act="delete" data-id="${t.id}">Delete</button></div>` : ""}
       <p class="small muted" style="margin-top:20px">Share this page: <a href="${location.href}">${esc(location.href)}</a></p>
@@ -428,6 +430,7 @@ function standingsPane(t) {
     </table></div><p class="small muted">Each cell: times as partners / times as opponents (including rounds not yet played).</p>`;
   return `${winners.length ? `<div class="card" style="text-align:center;font-size:18px;margin-top:14px">🏆 <strong>${winners.map(esc).join(" &amp; ")}</strong></div>` : ""}
     <h2>Standings</h2>${standingsTable(standings(t), t)}
+    ${outNotes(t)}
     <details style="margin-top:18px"><summary>Who played with / against whom</summary>${matrix}</details>`;
 }
 
@@ -543,11 +546,59 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.target.classList?.contains("score-in")) { e.preventDefault(); commitScore(e.target, true); const l = scoreInputs(); const i = l.indexOf(e.target); (l[i + 1] || e.target).focus(); if (!l[i + 1]) e.target.blur(); }
 });
 
+function sideNames(t, side, ri) {
+  const playing = side.filter((x) => !isOut(t, x, ri));
+  return side.map((x) => isOut(t, x, ri) ? `<s class="outname">${esc(t.players[x])}</s>`
+    : `${esc(t.players[x])}${playing.length === 1 && side.length === 2 ? ` <span class="solo">solo</span>` : ""}`).join("<br>");
+}
+// Footnotes for removed players, plus the admin switch for counting 2 v 1 matches
+function outNotes(t) {
+  if (!t.out || !Object.keys(t.out).length) return "";
+  const part = partialOut(t), gone = noShows(t);
+  const lines = [
+    ...part.map((s) => `<div><span class="outrow">${esc(t.players[s])}*</span> missed ${roundsLabel(outRounds(t, s))}${outRounds(t, s).length > 1 ? "" : ""}.</div>`),
+    ...gone.map((s) => `<div>${esc(t.players[s])} didn't play (removed from every round); their partners played solo.</div>`),
+  ];
+  let sw = "";
+  if (part.length) {
+    const ex = t.solo2v1 === "exclude";
+    sw = isAdmin()
+      ? `<div class="card" style="margin-top:10px"><div class="small" style="margin-bottom:8px">2 v 1 matches in the rounds ${part.map((s) => esc(t.players[s])).join(" &amp; ")} missed:</div>
+          <div class="seg"><button data-act="solo-mode" data-id="${t.id}" data-v="include" class="${ex ? "" : "on"}">Count</button>
+          <button data-act="solo-mode" data-id="${t.id}" data-v="exclude" class="${ex ? "on" : ""}">Don't count</button></div></div>`
+      : `<div class="small muted" style="margin-top:6px">${ex ? "The 2 v 1 matches in those rounds don't count towards the result." : "The 2 v 1 matches in those rounds count towards the result."}</div>`;
+  }
+  return `<div class="footnote small muted">${lines.join("")}</div>${sw}`;
+}
+
+// ============ remove player (no-show / injury / sitting out) ============
+function drawRemove() {
+  const t = findT(S.rm.id);
+  const n = Math.max(t.totalRounds, t.rounds.length);
+  const s = S.rm.slot, sel = S.rm.rounds;
+  const summary = s == null ? "" : !sel.size ? `${esc(t.players[s])} plays every round.`
+    : sel.size === n ? `${esc(t.players[s])} is out of every round: a no-show. Their partners play solo and they won't appear in the table.`
+    : `${esc(t.players[s])} misses ${roundsLabel([...sel])}. Their partner plays solo in those rounds.`;
+  $modal.innerHTML = `<div class="modal-bg" data-act="pad-close-bg"><div class="modal">
+    <div class="spread"><h3 style="margin:0">Remove player</h3><button class="btn sm ghost" data-act="pad-close">Cancel</button></div>
+    <p class="small muted" style="margin:10px 0 6px">1. Who?</p>
+    <div class="chips">${t.players.map((p, i) => `<button class="chip ${s === i ? "on" : ""} ${outRounds(t, i).length ? "outchip" : ""}" data-act="rm-who" data-i="${i}">${esc(p)}</button>`).join("")}</div>
+    ${s == null ? "" : `
+      <p class="small muted" style="margin:14px 0 6px">2. Which rounds do they miss?</p>
+      <div class="row" style="margin-bottom:8px"><button class="btn sm" data-act="rm-all">All rounds</button>
+        <label class="row small">From round <select data-act="rm-from" style="width:auto;padding:6px 8px"><option value="">–</option>${Array.from({ length: n }, (_, i) => `<option value="${i}">${i + 1}</option>`).join("")}</select> onwards</label>
+        <button class="btn sm ghost" data-act="rm-none">None</button></div>
+      <div class="chips">${Array.from({ length: n }, (_, i) => `<button class="chip ${sel.has(i) ? "on" : ""}" data-act="rm-round" data-i="${i}">R${i + 1}</button>`).join("")}</div>
+      <p class="small" style="margin:12px 0">${summary}</p>
+      <button class="btn primary big" data-act="rm-save">Save</button>`}
+  </div></div>`;
+}
+
 function standingsTable(table, t) {
   const showSat = table.some((r) => r.sat);
   return `<div class="table-wrap"><table>
     <tr><th class="l">#</th><th class="l">${t.teams === "fixed" ? "Pair" : "Player"}</th><th>Pts</th><th>M</th><th>W</th><th>D</th><th>L</th><th>Diff</th>${showSat ? "<th>Sat</th>" : ""}</tr>
-    ${table.map((r) => `<tr class="${r.pos === 1 && r.mat ? "top1" : ""}"><td class="l">${r.pos}</td><td class="name l">${esc(r.name)}</td>
+    ${table.map((r) => `<tr class="${r.pos === 1 && r.mat ? "top1" : ""}"><td class="l">${r.pos}</td><td class="name l ${r.partial ? "outrow" : ""}">${esc(r.name)}${r.partial ? "*" : ""}</td>
       <td><strong>${r.pf}</strong></td><td>${r.mat}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td><td>${r.pf - r.pa > 0 ? "+" : ""}${r.pf - r.pa}</td>${showSat ? `<td>${r.sat}</td>` : ""}</tr>`).join("")}
   </table></div>`;
 }
@@ -775,6 +826,21 @@ document.addEventListener("click", async (e) => {
     }
     case "pad-close": pad = null; $modal.innerHTML = ""; return;
     case "swap-open": S.swap = { id: el.dataset.id, out: null }; return drawSwap();
+    case "rm-open": S.rm = { id: el.dataset.id, slot: null, rounds: new Set() }; return drawRemove();
+    case "rm-who": { const t = findT(S.rm.id); const i = +el.dataset.i; const cur = outRounds(t, i);
+      S.rm.slot = i; S.rm.rounds = new Set(cur.length ? cur : Array.from({ length: Math.max(t.totalRounds, t.rounds.length) }, (_, k) => k)); return drawRemove(); }
+    case "rm-round": { const i = +el.dataset.i; S.rm.rounds.has(i) ? S.rm.rounds.delete(i) : S.rm.rounds.add(i); return drawRemove(); }
+    case "rm-all": { const t = findT(S.rm.id); S.rm.rounds = new Set(Array.from({ length: Math.max(t.totalRounds, t.rounds.length) }, (_, k) => k)); return drawRemove(); }
+    case "rm-none": S.rm.rounds = new Set(); return drawRemove();
+    case "rm-save": {
+      const t = findT(S.rm.id); const s = S.rm.slot;
+      t.out ||= {};
+      if (S.rm.rounds.size) t.out[s] = [...S.rm.rounds].sort((x, y) => x - y); else delete t.out[s];
+      if (!Object.keys(t.out).length) delete t.out;
+      toast(S.rm.rounds.size ? `${t.players[s]} removed from ${roundsLabel(t.out[s])}` : `${t.players[s]} back in every round`);
+      S.rm = null; $modal.innerHTML = ""; return saveT(t);
+    }
+    case "solo-mode": { const t = findT(el.dataset.id); t.solo2v1 = el.dataset.v; return saveT(t); }
     case "swap-out": S.swap.out = +el.dataset.i; return drawSwap();
     case "swap-in": return doSwap(el.dataset.name);
     case "swap-typed": return doSwap(document.getElementById("swap-new").value);
@@ -785,6 +851,8 @@ document.addEventListener("click", async (e) => {
     case "add-round": {
       const t = findT(el.dataset.id);
       t.totalRounds++;
+      // anyone out of the last round stays out of the new one (e.g. injured from R4 onwards)
+      if (t.out) for (const s of Object.keys(t.out)) if (t.out[s].includes(t.totalRounds - 2)) t.out[s].push(t.totalRounds - 1);
       if (t.format === "americano") t.rounds = buildInitialRounds(t).map((r, i) => t.rounds[i] || r);
       else if (roundDone(t.rounds[t.rounds.length - 1])) t.rounds.push(nextMexicanoRound(t));
       toast(`Round ${t.totalRounds} added`);
@@ -850,6 +918,7 @@ document.addEventListener("input", (e) => {
 // re-render setup after number/checkbox edits settle (keeps typing smooth)
 document.addEventListener("change", (e) => {
   const act = e.target.dataset.act;
+  if (act === "rm-from") { const t = findT(S.rm.id); const f = parseInt(e.target.value, 10); if (Number.isFinite(f)) { S.rm.rounds = new Set(Array.from({ length: Math.max(t.totalRounds, t.rounds.length) - f }, (_, k) => f + k)); drawRemove(); } return; }
   if (act === "f-period-sel") { S.filters.period = e.target.value; saveFilters(); return renderStats(); }
   if (act === "h2h-a") { S.h2h = { a: e.target.value, b: S.h2h.b === e.target.value ? "" : S.h2h.b }; LS.set("pm.h2h", S.h2h); return renderH2H(); }
   if (act === "h2h-b") { S.h2h = { ...S.h2h, b: e.target.value }; LS.set("pm.h2h", S.h2h); return renderH2H(); }

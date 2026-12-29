@@ -80,14 +80,45 @@ export function units(t) {
 
 const unitOf = (t, slot) => (t.teams === "fixed" ? Math.floor(slot / 2) : slot);
 
-export function standings(t, roundsToCount = t.rounds.length) {
+// ---------- players removed mid-tournament (no-show, injury, sitting out) ----------
+// t.out = { [slot]: [round indexes they miss] }. In those rounds their partner plays solo (2 v 1).
+// t.solo2v1 = "exclude" drops the 2 v 1 matches of a part-way player from the result (default: they count).
+export const outRounds = (t, slot) => (t.out && t.out[slot]) || [];
+export const isOut = (t, slot, ri) => outRounds(t, slot).includes(ri);
+const roundCount = (t) => Math.max(t.totalRounds || 0, t.rounds.length);
+export function fullyOut(t, slot) {
+  const o = outRounds(t, slot);
+  return o.length > 0 && Array.from({ length: roundCount(t) }, (_, i) => i).every((i) => o.includes(i));
+}
+export function partialOut(t) {
+  return t.players.map((_, s) => s).filter((s) => outRounds(t, s).length && !fullyOut(t, s));
+}
+export function noShows(t) { return t.players.map((_, s) => s).filter((s) => fullyOut(t, s)); }
+export function matchExcluded(t, m, ri) {
+  if (t.solo2v1 !== "exclude" || !t.out) return false;
+  const part = partialOut(t);
+  return [...m.a, ...m.b].some((s) => part.includes(s) && isOut(t, s, ri));
+}
+export const present = (t, side, ri) => side.filter((s) => !isOut(t, s, ri));
+// "R4–R7" / "R2, R5" style description of rounds
+export function roundsLabel(list) {
+  const r = [...list].sort((a, b) => a - b).map((i) => i + 1);
+  const parts = [];
+  for (let i = 0; i < r.length; i++) {
+    let j = i; while (j + 1 < r.length && r[j + 1] === r[j] + 1) j++;
+    parts.push(j > i ? `R${r[i]}–R${r[j]}` : `R${r[i]}`); i = j;
+  }
+  return parts.join(", ");
+}
+
+export function standings(t, roundsToCount = t.rounds.length, opts = {}) {
   const table = units(t).map((u) => ({ ...u, mat: 0, w: 0, d: 0, l: 0, pf: 0, pa: 0, sat: 0 }));
-  t.rounds.slice(0, roundsToCount).forEach((round) => {
+  t.rounds.slice(0, roundsToCount).forEach((round, ri) => {
     for (const m of round.matches) {
-      if (!matchDone(m)) continue;
+      if (!matchDone(m) || matchExcluded(t, m, ri)) continue;
       const sides = [[m.a, m.sa, m.sb], [m.b, m.sb, m.sa]];
       for (const [side, mine, theirs] of sides) {
-        const ids = [...new Set(side.map((s) => unitOf(t, s)))];
+        const ids = [...new Set(present(t, side, ri).map((s) => unitOf(t, s)))];
         for (const id of ids) {
           const row = table[id];
           row.mat++; row.pf += mine; row.pa += theirs;
@@ -97,9 +128,15 @@ export function standings(t, roundsToCount = t.rounds.length) {
     }
     if (!roundDone(round)) return; // only count sit-outs for rounds actually played
     const on = new Set(round.matches.flatMap((m) => [...m.a, ...m.b]).map((s) => unitOf(t, s)));
-    table.forEach((row) => { if (!on.has(row.id)) row.sat++; });
+    table.forEach((row) => { if (!on.has(row.id) && !row.slots.some((s) => isOut(t, s, ri))) row.sat++; });
   });
-  return rank(table);
+  const part = partialOut(t);
+  table.forEach((row) => {
+    row.partial = row.slots.some((s) => part.includes(s));
+    row.gone = t.teams !== "fixed" && row.slots.every((s) => fullyOut(t, s));
+  });
+  // a no-show drops out of the table (kept only for drawing Mexicano rounds)
+  return rank(opts.keepAll ? table : table.filter((r) => !r.gone));
 }
 
 function rank(rows) {
@@ -120,7 +157,7 @@ function partnerCounts(t) {
 
 export function nextMexicanoRound(t) {
   const r = t.rounds.length;
-  const table = standings(t);
+  const table = standings(t, t.rounds.length, { keepAll: true }); // removed players keep their place; partners play solo
   const n = t.players.length;
   const isFixed = t.teams === "fixed";
   const unitCount = isFixed ? n / 2 : n;
@@ -169,10 +206,11 @@ export function meetings(t) {
   const n = t.players.length;
   const P = Array.from({ length: n }, () => new Array(n).fill(0));
   const O = Array.from({ length: n }, () => new Array(n).fill(0));
-  for (const round of t.rounds) for (const m of round.matches) {
-    for (const [x, y] of [m.a, m.b]) { P[x][y]++; P[y][x]++; }
-    for (const i of m.a) for (const j of m.b) { O[i][j]++; O[j][i]++; }
-  }
+  t.rounds.forEach((round, ri) => round.matches.forEach((m) => {
+    const a = present(t, m.a, ri), b = present(t, m.b, ri);
+    for (const side of [a, b]) if (side.length === 2) { P[side[0]][side[1]]++; P[side[1]][side[0]]++; }
+    for (const i of a) for (const j of b) { O[i][j]++; O[j][i]++; }
+  }));
   return { P, O };
 }
 
@@ -202,12 +240,13 @@ export function careerStats(tournaments, legacy = [], opts = {}) {
     if (t.status !== "finished") continue;
     if (opts.from && (t.date || "") < opts.from) continue;
     const playedHere = new Set();
-    for (const round of t.rounds) for (const m of round.matches) {
-      if (!matchDone(m)) continue;
-      const names = [...m.a, ...m.b].map((s) => t.players[s]);
-      if (names.some((n) => exclude.has(n.trim().toLowerCase()))) continue;
-      if (only.size && !names.some((n) => only.has(n.trim().toLowerCase()))) continue;
-      for (const [side, mine, theirs] of [[m.a, m.sa, m.sb], [m.b, m.sb, m.sa]]) {
+    t.rounds.forEach((round, ri) => round.matches.forEach((m) => {
+      if (!matchDone(m) || matchExcluded(t, m, ri)) return;
+      const sa = present(t, m.a, ri), sb = present(t, m.b, ri);
+      const names = [...sa, ...sb].map((s) => t.players[s]);
+      if (names.some((n) => exclude.has(n.trim().toLowerCase()))) return;
+      if (only.size && !names.some((n) => only.has(n.trim().toLowerCase()))) return;
+      for (const [side, mine, theirs] of [[sa, m.sa, m.sb], [sb, m.sb, m.sa]]) {
         for (const s of side) {
           const r = row(t.players[s]);
           playedHere.add(r);
@@ -215,7 +254,7 @@ export function careerStats(tournaments, legacy = [], opts = {}) {
           if (mine > theirs) r.w++; else if (mine < theirs) r.l++; else r.d++;
         }
       }
-    }
+    }));
     playedHere.forEach((r) => r.trn++);
     if (!exclude.size && !only.size) winnersOf(t).forEach((name) => row(name).trnWin++);
   }
@@ -229,8 +268,8 @@ export function allMatches(tournaments, opts = {}) {
     if (t.status !== "finished") continue;
     if (opts.from && (t.date || "") < opts.from) continue;
     t.rounds.forEach((round, ri) => round.matches.forEach((m) => {
-      if (!matchDone(m)) return;
-      out.push({ date: t.date, tournament: t.name, id: t.id, round: ri + 1, a: m.a.map((s) => t.players[s]), b: m.b.map((s) => t.players[s]), sa: m.sa, sb: m.sb });
+      if (!matchDone(m) || matchExcluded(t, m, ri)) return;
+      out.push({ date: t.date, tournament: t.name, id: t.id, round: ri + 1, a: present(t, m.a, ri).map((s) => t.players[s]), b: present(t, m.b, ri).map((s) => t.players[s]), sa: m.sa, sb: m.sb });
     }));
   }
   return out.sort((x, y) => (y.date || "").localeCompare(x.date || "") || y.round - x.round);
