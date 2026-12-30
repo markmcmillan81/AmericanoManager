@@ -4,7 +4,7 @@ import {
   headToHead, partnerships, ratingsBefore, expectedScore, matchPct, ptsPct, outRounds, isOut, fullyOut, partialOut, noShows, matchExcluded, roundsLabel,
 } from "./scheduler.js";
 
-const APP_VERSION = "30 Dec 19:48"; // bump on every release so phones can show which version they're running
+const APP_VERSION = "30 Dec 19:58"; // bump on every release so phones can show which version they're running
 
 // ============ state ============
 const $app = document.getElementById("app");
@@ -153,7 +153,7 @@ function render() {
   document.body.classList.remove("has-tabbar");
   if (page === "new") return renderSetup();
   if (page === "t") return renderTournament(id);
-  if (page === "stats") return id === "h2h" ? renderH2H() : id === "pairs" ? renderPairs() : renderStats();
+  if (page === "stats") return id === "h2h" ? renderH2H() : id === "pairs" ? renderPairs() : id === "top" ? renderTop() : renderStats();
   if (page === "about") return renderAbout();
   if (page === "live") return renderList("live");
   if (page === "results") return renderList("results");
@@ -168,6 +168,7 @@ window.addEventListener("hashchange", () => {
   if (replaceNav) { navStack[navStack.length - 1] = h; replaceNav = false; }
   else if (navStack.length > 1 && navStack[navStack.length - 2] === h) navStack.pop();
   else navStack.push(h);
+  S.topF = null; S.openPick = null; // Top & bottom 5 always opens on its standard view
   S.swapSel = null; render(); window.scrollTo(0, 0);
 });
 const backBar = (parent) => `<button class="backbtn" data-act="back" data-parent="${parent}">← Back</button>`;
@@ -370,7 +371,7 @@ function renderTournament(id) {
     return `<button data-act="need-admin" data-msg="enter results" class="${has ? "set" : ""}" ${t.status === "live" ? "" : "disabled"}>${has ? v : "–"}</button>`;
   };
   const ratings = ratingsBefore(t, S.tournaments);
-  const expBox = (e, side) => e ? `<span class="exp" title="Expected score" aria-label="Expected ${e[side]}">${e[side]}</span>` : "";
+  const expBox = (e, side) => e ? `<span class="exp" title="Expected points (xP)" aria-label="Expected points ${e[side]}">${e[side]}</span>` : "";
   const anyExp = t.rounds.some((r, ri) => r.matches.some((m) => expectedScore(t, m, ri, ratings)));
   const roundsHtml = t.rounds.map((round, ri) => {
     const sit = sittingOut(t, round);
@@ -399,7 +400,7 @@ function renderTournament(id) {
 
     <div id="pane-matches" ${tab === "matches" ? "" : "hidden"}>
       ${canEdit ? `<p class="small muted" style="margin:10px 0 0">Tap a score box and type. ${t.scoring.fixedTotal ? `The other side fills in automatically and` : `Then`} the cursor moves on to the next match. Tap ✓ to close the keypad.</p>` : ""}
-      ${anyExp ? `<p class="small muted" style="margin:10px 0 0">Small grey numbers are the expected score, from everyone's results before this tournament. New players count as 50%.</p>` : ""}
+      ${anyExp ? `<p class="small muted" style="margin:10px 0 0">Small grey numbers are <strong>xP</strong> (expected points), from everyone's results before this tournament. New players count as 50%.</p>` : ""}
       ${roundsHtml}
       ${needNext && isAdmin() ? `<button class="btn primary big" data-act="next-round" data-id="${t.id}">Draw round ${t.rounds.length + 1}</button>` : ""}
       ${pending}
@@ -648,9 +649,12 @@ function pickLine({ kind, label, list, none, add, remove, hint, pool, extra = ""
 }
 const periodLine = () => `<div class="fline"><label class="fline-head static">
         <span class="fline-label">Period</span>
-        <select data-act="f-period-sel" class="fline-select">${PERIODS.map(([v, l]) => `<option value="${v}" ${S.filters.period === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>`;
+        <select data-act="f-period-sel" class="fline-select">${PERIODS.map(([v, l]) => `<option value="${v}" ${curF().period === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>`;
 // Filter taps redraw whichever table is showing
-const redrawStats = () => route().id === "pairs" ? renderPairs() : renderStats();
+const redrawStats = () => route().id === "pairs" ? renderPairs() : route().id === "top" ? renderTop() : renderStats();
+// Top & bottom 5 has its own filters, which aren't remembered between visits
+const topDefaults = () => ({ exclude: [], period: "all", pairWith: [], minPair: 4, dropOpp: true, rank: "vsUsual", open: false });
+const curF = () => route().id === "top" ? (S.topF ||= topDefaults()) : S.filters;
 
 function renderStats() {
   const F = S.filters;
@@ -699,35 +703,21 @@ function renderStats() {
 }
 
 const signed = (x) => (Math.abs(x) < 0.05 ? "0.0" : (x > 0 ? "+" : "−") + Math.abs(x).toFixed(1));
-function renderPairs() {
-  const F = S.filters;
-  const low = (n) => n.toLowerCase();
+const low = (n) => n.toLowerCase();
+function pairRows(F) {
   const excludeSet = new Set(F.exclude.map(low)), withSet = new Set(F.pairWith.map(low));
-  const all = partnerships(S.tournaments, { exclude: excludeSet, dropOpponents: F.dropOpp, from: periodFrom(F.period) })
+  return partnerships(S.tournaments, { exclude: excludeSet, dropOpponents: F.dropOpp, from: periodFrom(F.period) })
     .filter((r) => !withSet.size || r.players.some((n) => withSet.has(low(n))))
     .map((r) => {
       // picked players come first, so the list is easy to scan
       const players = [...r.players].sort((x, y) => withSet.has(low(y)) - withSet.has(low(x)) || x.localeCompare(y));
       return { ...r, players, name: players.join(" & "), winPct: matchPct(r), ptsPct: ptsPct(r) };
     });
-  const rows = all.filter((r) => r.mat >= F.minPair);
-  const hidden = all.length - rows.length;
-  const { key, dir } = S.pairSort;
-  rows.sort((a, b) => {
-    if (key === "name") return a.name.localeCompare(b.name) * dir;
-    if (a[key] == null || b[key] == null) return (a[key] == null) - (b[key] == null); // no figure: always last
-    return (a[key] - b[key]) * dir || b.mat - a.mat || a.name.localeCompare(b.name);
-  });
-  const cols = [["name", "Pair"], ["mat", "Mat"], ["ptsPct", "Pts %"], ["vsUsual", "vs usual"], ["winPct", "Match %"], ["w", "W"], ["d", "D"], ["l", "L"], ["pf", "Pts+"], ["pa", "Pts−"]];
-  const cell = (r, k) => k === "ptsPct" ? r[k].toFixed(1) + "%" : k === "winPct" ? r[k] + "%"
-    : k === "vsUsual" ? (r[k] == null ? "–" : `<span class="${r[k] >= 0.05 ? "vs-up" : r[k] <= -0.05 ? "vs-down" : ""}">${signed(r[k])}</span>`) : r[k];
-  const pool = appPlayers().filter((p) => !excludeSet.has(low(p)) && !withSet.has(low(p)));
-  const active = F.period !== "all" || F.exclude.length || F.pairWith.length || F.minPair !== 3 || !F.dropOpp;
-  $app.innerHTML = `${backBar("#/")}
-    <h1>Stats</h1>
-    ${statsTabs("pairs")}
-    <div class="filterbox">
-      <div class="fline"><div class="fline-head static">
+}
+function pairFilterLines(F) {
+  const taken = new Set([...F.exclude, ...F.pairWith].map(low));
+  const pool = appPlayers().filter((p) => !taken.has(low(p)));
+  return `<div class="fline"><div class="fline-head static">
         <span class="fline-label">Min matches</span>
         <span class="fline-val stepper-inline">
           <button class="btn sm ghost" data-act="f-minpair" data-v="${F.minPair - 1}" aria-label="Fewer" ${F.minPair <= 1 ? "disabled" : ""}>−</button>
@@ -737,15 +727,139 @@ function renderPairs() {
       ${pickLine({ kind: "pairWith", label: "Pairs including", list: F.pairWith, none: "Anyone", add: "f-pw", remove: "f-unpw", pool, hint: "Only pairs with at least one of these players in them." })}
       ${pickLine({ kind: "exclude", label: "Excluding", list: F.exclude, none: "No one", add: "f-ex", remove: "f-unex", pool,
         hint: F.dropOpp ? "Every match these players were in is taken out, as partner or opponent." : "Only their own pairs are hidden. Matches against them still count.",
-        extra: `<label class="check"><input type="checkbox" data-act="f-dropopp" ${F.dropOpp ? "checked" : ""}> Also drop matches against them</label>` })}
+        extra: `<label class="check"><input type="checkbox" data-act="f-dropopp" ${F.dropOpp ? "checked" : ""}> Also drop matches against them</label>` })}`;
+}
+const pairViewTabs = (which) => `<div class="seg seg-sub"><button data-act="go" data-href="#/stats/pairs" class="${which === "pairs" ? "on" : ""}">Full table</button>
+    <button data-act="go" data-href="#/stats/top" class="${which === "top" ? "on" : ""}">Top &amp; bottom 5</button></div>`;
+const pairCell = (r, k) => k === "ptsPct" ? r[k].toFixed(1) + "%" : k === "winPct" ? r[k] + "%"
+  : k === "vsUsual" ? (r[k] == null ? "–" : `<span class="${r[k] >= 0.05 ? "vs-up" : r[k] <= -0.05 ? "vs-down" : ""}">${signed(r[k])}</span>`) : r[k];
+
+function renderPairs() {
+  const F = S.filters;
+  const all = pairRows(F);
+  const rows = all.filter((r) => r.mat >= F.minPair);
+  const hidden = all.length - rows.length;
+  const { key, dir } = S.pairSort;
+  rows.sort((a, b) => {
+    if (key === "name") return a.name.localeCompare(b.name) * dir;
+    if (a[key] == null || b[key] == null) return (a[key] == null) - (b[key] == null); // no figure: always last
+    return (a[key] - b[key]) * dir || b.mat - a.mat || a.name.localeCompare(b.name);
+  });
+  const cols = [["name", "Pair"], ["mat", "Mat"], ["ptsPct", "Pts %"], ["vsUsual", "vs usual"], ["winPct", "Match %"], ["w", "W"], ["d", "D"], ["l", "L"], ["pf", "Pts+"], ["pa", "Pts−"]];
+  const active = F.period !== "all" || F.exclude.length || F.pairWith.length || F.minPair !== 3 || !F.dropOpp;
+  $app.innerHTML = `${backBar("#/")}
+    <h1>Stats</h1>
+    ${statsTabs("pairs")}
+    ${pairViewTabs("pairs")}
+    <div class="filterbox">
+      ${pairFilterLines(F)}
       ${active ? `<div class="fline"><button class="fline-head clear" data-act="f-clear-pairs">Clear all filters</button></div>` : ""}
     </div>
     <p class="small muted">${rows.length} pair${rows.length === 1 ? "" : "s"}${hidden ? ` · ${hidden} hidden with fewer than ${F.minPair} matches <button class="linkbtn" data-act="f-minpair" data-v="1">Show all</button>` : ""}</p>
     ${rows.length ? `<div class="table-wrap"><table class="stats pairs">
       <tr>${cols.map(([k, l]) => `<th class="${k === "name" ? "l " : ""}${k === key ? "sorted" : ""}" data-act="sort-pairs" data-k="${k}">${l}${k === key ? (dir < 0 ? " ↓" : " ↑") : ""}</th>`).join("")}</tr>
-      ${rows.map((r) => `<tr><td class="name l">${r.players.map(esc).join(" &amp; ")}</td>${cols.slice(1).map(([k]) => `<td>${cell(r, k)}</td>`).join("")}</tr>`).join("")}
+      ${rows.map((r) => `<tr><td class="name l">${r.players.map(esc).join(" &amp; ")}</td>${cols.slice(1).map(([k]) => `<td>${pairCell(r, k)}</td>`).join("")}</tr>`).join("")}
     </table></div>` : `<div class="card"><p class="muted" style="margin:0">No pairs match these filters.</p></div>`}
     <p class="small muted">Tap a column to sort. Match % counts a draw as half. <strong>vs usual</strong> = the pair's Pts % compared with what all four players' own Pts % would predict. +3.0 means they win 3 more points in every 100 than expected. With only a few matches together it can swing a lot.</p>`;
+}
+
+const RANKS = [["vsUsual", "vs usual"], ["ptsPct", "Pts %"], ["winPct", "Match %"]];
+function topData() {
+  const F = curF(), k = F.rank;
+  const rows = pairRows(F).filter((r) => r.mat >= F.minPair && r[k] != null);
+  const best = [...rows].sort((a, b) => b[k] - a[k] || b.mat - a.mat || a.name.localeCompare(b.name));
+  const worst = [...rows].sort((a, b) => a[k] - b[k] || b.mat - a.mat || a.name.localeCompare(b.name));
+  let top, bottom;
+  if (k === "vsUsual") { top = best.filter((r) => r[k] >= 0.05).slice(0, 5); bottom = worst.filter((r) => r[k] <= -0.05).slice(0, 5); }
+  else { // no pair in both halves, even on a short list
+    top = best.slice(0, Math.min(5, Math.ceil(best.length / 2)));
+    const used = new Set(top); bottom = worst.filter((r) => !used.has(r)).slice(0, 5);
+  }
+  const label = RANKS.find(([v]) => v === k)[1];
+  const about = [PERIODS.find(([v]) => v === F.period)[1], F.minPair > 1 ? `pairs with ${F.minPair}+ matches together` : "every pair"];
+  if (F.pairWith.length) about.push(`pairs including ${F.pairWith.join(" or ")}`);
+  if (F.exclude.length) about.push(`excluding ${F.exclude.join(", ")}`);
+  return {
+    top, bottom, about: about.join(" · "),
+    title: k === "vsUsual" ? "Partnerships vs expectation" : `Partnerships by ${label}`,
+    heads: k === "vsUsual" ? ["Furthest above expectation", "Furthest below expectation"] : [`Highest ${label}`, `Lowest ${label}`],
+    cols: [["mat", "Mat"], k === "winPct" ? ["winPct", "Match %"] : ["ptsPct", "Pts %"], ["vsUsual", "vs usual"]],
+    key: k,
+    note: "vs usual = points won per 100, compared with what all four players' own records would predict. Small numbers of matches, so expect plenty of randomness.",
+  };
+}
+function renderTop() {
+  const F = curF(), D = topData();
+  const table = (rows, head) => `<h3 class="top-head">${head}</h3>${rows.length ? `<div class="table-wrap"><table class="stats pairs top5">
+      <tr><th class="l">Pair</th>${D.cols.map(([k, l]) => `<th class="${k === D.key ? "sorted" : ""}">${l}</th>`).join("")}</tr>
+      ${rows.map((r) => `<tr><td class="name l">${r.players.map(esc).join(" &amp; ")}</td>${D.cols.map(([k]) => `<td>${pairCell(r, k)}</td>`).join("")}</tr>`).join("")}
+    </table></div>` : `<div class="card"><p class="muted" style="margin:0">No pairs here with these filters.</p></div>`}`;
+  const changed = F.period !== "all" || F.exclude.length || F.pairWith.length || F.minPair !== 4 || !F.dropOpp || F.rank !== "vsUsual";
+  shareIcon(); // load it now so sharing is instant
+  $app.innerHTML = `${backBar("#/")}
+    <h1>Stats</h1>
+    ${statsTabs("pairs")}
+    ${pairViewTabs("top")}
+    <div class="filterbox">
+      <div class="fline"><button class="fline-head" data-act="top-filter" aria-expanded="${F.open}">
+        <span class="fline-label">Filter</span><span class="fline-val">${changed ? "On" : `<span class="muted">Standard view</span>`}</span>
+        <span class="fline-chev">${F.open ? "▲" : "▼"}</span></button></div>
+      ${F.open ? `<div class="fline"><label class="fline-head static"><span class="fline-label">Rank by</span>
+        <select data-act="top-rank" class="fline-select">${RANKS.map(([v, l]) => `<option value="${v}" ${F.rank === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
+      ${pairFilterLines(F)}` : ""}
+      ${changed ? `<div class="fline"><button class="fline-head clear" data-act="top-reset">Back to standard view</button></div>` : ""}
+    </div>
+    <div class="spread"><h2 style="margin:6px 0 0">${D.title}</h2>${D.top.length + D.bottom.length ? `<button class="btn sm" data-act="top-share">Share</button>` : ""}</div>
+    <p class="small muted" style="margin:2px 0 0">${esc(D.about)}</p>
+    ${table(D.top, D.heads[0])}${table(D.bottom, D.heads[1])}
+    <p class="small muted">${D.note}</p>`;
+}
+let iconImg = null;
+const shareIcon = () => iconImg ||= new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => { iconImg = null; ok(null); }; i.src = "icons/icon-192.png"; });
+// Draws the page as a picture, ready to drop into a group chat
+async function topImage() {
+  const D = topData(), icon = await shareIcon();
+  const W = 432, X = 16, R = W - 16, scale = 3, face = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+  const cv = document.createElement("canvas"), g = cv.getContext("2d");
+  const font = (size, weight = 400) => { g.font = `${weight} ${size}px ${face}`; };
+  const wrap = (text, size) => { font(size); const out = [""]; for (const w of text.split(" ")) { const next = (out[out.length - 1] + " " + w).trim(); if (g.measureText(next).width > R - X && out[out.length - 1]) out.push(w); else out[out.length - 1] = next; } return out; };
+  const about = wrap(D.about, 14), note = wrap(D.note, 12.5);
+  const halves = [[D.top, D.heads[0]], [D.bottom, D.heads[1]]].filter(([rows]) => rows.length);
+  const H = 86 + 52 + about.length * 20 + halves.reduce((h, [rows]) => h + 34 + 38 + rows.length * 42 + 18, 0) + note.length * 18 + 20;
+  cv.width = W * scale; cv.height = H * scale; g.scale(scale, scale); g.textBaseline = "middle";
+  const text = (s, x, y, size, weight, color, align = "left") => { font(size, weight); g.fillStyle = color; g.textAlign = align; g.fillText(s, x, y); };
+  const box = (x, y, w, h, r) => { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); };
+  g.fillStyle = "#0a0a0a"; g.fillRect(0, 0, W, H); g.fillStyle = "#000"; g.fillRect(0, 0, W, 84); g.fillStyle = "#fdd418"; g.fillRect(0, 84, W, 2);
+  if (icon) { g.save(); box(X, 16, 52, 52, 12); g.clip(); g.drawImage(icon, X, 16, 52, 52); g.restore(); }
+  text("Charlie's Club", icon ? 80 : X, 34, 21, 700, "#f4f4f4"); text("Est. 2025", icon ? 80 : X, 56, 13, 600, "#fdd418");
+  let y = 86 + 28; text(D.title, X, y, 23, 700, "#f4f4f4"); y += 24;
+  for (const l of about) { text(l, X, y + 2, 14, 400, "#9b9b9b"); y += 20; }
+  const cx = [246, 326, R - 12];
+  for (const [rows, head] of halves) {
+    y += 34; text(head, X, y - 14, 16, 700, "#f4f4f4");
+    const h = 38 + rows.length * 42; box(X, y, R - X, h, 14); g.fillStyle = "#161616"; g.fill(); g.strokeStyle = "#2c2c2c"; g.lineWidth = 1; g.stroke();
+    text("PAIR", X + 12, y + 19, 11.5, 700, "#9b9b9b"); D.cols.forEach(([k, l], i) => text(l.toUpperCase(), cx[i], y + 19, 11.5, 700, k === D.key ? "#fdd418" : "#9b9b9b", "right"));
+    rows.forEach((r, i) => {
+      const ry = y + 38 + i * 42; g.fillStyle = "#2c2c2c"; g.fillRect(X, ry, R - X, 1);
+      let size = 15; do font(size, 600); while (g.measureText(r.name).width > cx[0] - X - 40 && (size -= 0.5) > 9);
+      text(r.name, X + 12, ry + 21, size, 600, "#f4f4f4");
+      D.cols.forEach(([k], j) => { const v = r[k], vs = k === "vsUsual";
+        text(k === "ptsPct" ? v.toFixed(1) + "%" : k === "winPct" ? v + "%" : vs ? (v == null ? "–" : signed(v)) : String(v), cx[j], ry + 21, 15, vs ? 700 : 400, vs && v >= 0.05 ? "#fdd418" : vs && v <= -0.05 ? "#8fb8ff" : "#f4f4f4", "right"); });
+    });
+    y += h + 18;
+  }
+  for (const l of note) { text(l, X, y + 9, 12.5, 400, "#9b9b9b"); y += 18; }
+  return new Promise((ok) => cv.toBlob(ok, "image/png"));
+}
+async function shareTop() {
+  const name = `charlies-club-partnerships-${today()}.png`;
+  const blob = await topImage();
+  if (!blob) return toast("Couldn't make the picture. Try a screenshot instead.");
+  const file = new File([blob], name, { type: "image/png" });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { return await navigator.share({ files: [file] }); } catch (err) { if (err.name === "AbortError") return; }
+  }
+  download(name, blob, "image/png");
 }
 
 function renderH2H() {
@@ -959,17 +1073,20 @@ document.addEventListener("click", async (e) => {
       location.hash = target; return;
     }
     case "f-open": S.openPick = S.openPick === el.dataset.k ? null : el.dataset.k; return redrawStats();
-    case "f-pw": S.filters.pairWith = [...S.filters.pairWith, el.dataset.name]; saveFilters(); return renderPairs();
-    case "f-unpw": S.filters.pairWith = S.filters.pairWith.filter((n) => n !== el.dataset.name); saveFilters(); return renderPairs();
-    case "f-minpair": S.filters.minPair = Math.max(1, +el.dataset.v); saveFilters(); return renderPairs();
+    case "top-filter": { const F = curF(); F.open = !F.open; S.openPick = null; return renderTop(); }
+    case "top-reset": S.topF = null; S.openPick = null; return renderTop();
+    case "top-share": return shareTop();
+    case "f-pw": curF().pairWith = [...curF().pairWith, el.dataset.name]; saveFilters(); return redrawStats();
+    case "f-unpw": curF().pairWith = curF().pairWith.filter((n) => n !== el.dataset.name); saveFilters(); return redrawStats();
+    case "f-minpair": curF().minPair = Math.max(1, +el.dataset.v); saveFilters(); return redrawStats();
     case "f-clear-pairs": Object.assign(S.filters, { exclude: [], period: "all", pairWith: [], minPair: 3, dropOpp: true }); S.openPick = null; saveFilters(); return renderPairs();
     case "f-clear": Object.assign(S.filters, { minTrn: 0, minMat: 0, exclude: [], only: [], period: "all" }); S.openPick = null; saveFilters(); return renderStats();
     case "f-only": S.filters.only = [...(S.filters.only || []), el.dataset.name]; saveFilters(); return renderStats();
     case "f-unonly": S.filters.only = S.filters.only.filter((n) => n !== el.dataset.name); saveFilters(); return renderStats();
     case "f-step": { const k = el.dataset.k; S.filters[k] = Math.max(0, S.filters[k] + +el.dataset.d); saveFilters(); return renderStats(); }
-    case "f-period": S.filters.period = el.dataset.v; saveFilters(); return redrawStats();
-    case "f-ex": S.filters.exclude = [...S.filters.exclude, el.dataset.name]; saveFilters(); return redrawStats();
-    case "f-unex": S.filters.exclude = S.filters.exclude.filter((n) => n !== el.dataset.name); saveFilters(); return redrawStats();
+    case "f-period": curF().period = el.dataset.v; saveFilters(); return redrawStats();
+    case "f-ex": curF().exclude = [...curF().exclude, el.dataset.name]; saveFilters(); return redrawStats();
+    case "f-unex": curF().exclude = curF().exclude.filter((n) => n !== el.dataset.name); saveFilters(); return redrawStats();
     case "h2h-pick": S.h2h = { a: S.h2h.a, b: el.dataset.name }; LS.set("pm.h2h", S.h2h); renderH2H(); window.scrollTo(0, 0); return;
     case "export-json": return download(`padel-backup-${today()}.json`, JSON.stringify({ exportedAt: new Date().toISOString(), tournaments: S.tournaments }, null, 1), "application/json");
     case "export-csv": return exportCsv();
@@ -989,8 +1106,9 @@ document.addEventListener("input", (e) => {
 document.addEventListener("change", (e) => {
   const act = e.target.dataset.act;
   if (act === "rm-from") { const t = findT(S.rm.id); const f = parseInt(e.target.value, 10); if (Number.isFinite(f)) { S.rm.rounds = new Set(Array.from({ length: Math.max(t.totalRounds, t.rounds.length) - f }, (_, k) => f + k)); drawRemove(); } return; }
-  if (act === "f-period-sel") { S.filters.period = e.target.value; saveFilters(); return redrawStats(); }
-  if (act === "f-dropopp") { S.filters.dropOpp = e.target.checked; saveFilters(); return renderPairs(); }
+  if (act === "f-period-sel") { curF().period = e.target.value; saveFilters(); return redrawStats(); }
+  if (act === "top-rank") { curF().rank = e.target.value; return renderTop(); }
+  if (act === "f-dropopp") { curF().dropOpp = e.target.checked; saveFilters(); return redrawStats(); }
   if (act === "h2h-a") { S.h2h = { a: e.target.value, b: S.h2h.b === e.target.value ? "" : S.h2h.b }; LS.set("pm.h2h", S.h2h); return renderH2H(); }
   if (act === "h2h-b") { S.h2h = { ...S.h2h, b: e.target.value }; LS.set("pm.h2h", S.h2h); return renderH2H(); }
   if (e.target.dataset.bind && route().page === "new") renderSetup(); });

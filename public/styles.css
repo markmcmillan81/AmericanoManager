@@ -235,3 +235,9 @@ td.outrow, .outrow { color: #ff6b6b !important; }
 /* expected score, either side of the real one */
 .exp { min-width: 17px; text-align: center; font-size: 13px; font-weight: 500; color: #8a8a8a; font-variant-numeric: tabular-nums; }
 @media (max-width: 374px) { .score { gap: 4px; } .score button, .score input.score-in { width: 40px; } .side { font-size: 14px; } .match { gap: 6px; padding: 10px 8px; } }
+/* top & bottom 5 */
+.seg-sub { margin: -4px 0 14px; }
+.seg-sub button { padding: 7px 6px; font-size: 14px; }
+.seg-sub button.on { background: var(--card-2); color: var(--accent); }
+.top-head { margin: 16px 0 8px; }
+.top5 th { cursor: default; }
