@@ -1,7 +1,7 @@
 // Plays every combination of format / team mode / player count with random scores and
 // checks the rules hold. Run: node tests/simulate.mjs
 import {
-  buildInitialRounds, nextMexicanoRound, standings, careerStats, recommendedRounds, validateSetup, cycleInfo, meetings, sittingOut, roundDone,
+  buildInitialRounds, nextMexicanoRound, standings, careerStats, recommendedRounds, validateSetup, cycleInfo, meetings, sittingOut, roundDone, partnerships,
 } from "../public/scheduler.js";
 
 let fails = 0;
@@ -57,6 +57,17 @@ const ann = stats.find((s) => s.name.toLowerCase() === "ann");
 check(ann.trn === tournaments.length + 2, "career: legacy tournaments not added / name case not merged");
 const totalW = stats.reduce((a, s) => a + s.w, 0) - 5, totalL = stats.reduce((a, s) => a + s.l, 0) - 4;
 check(totalW === totalL, "career: wins and losses don't balance");
+
+// partnerships: totals tie back to the players' own totals, and exclude rules hold
+const sum = (rows, k) => rows.reduce((a, r) => a + r[k], 0);
+const pairRows = partnerships(tournaments), solos = careerStats(tournaments);
+for (const k of ["mat", "w", "d", "l", "pf", "pa"]) check(sum(pairRows, k) * 2 === sum(solos, k), `partnerships: ${k} doesn't tie to player totals`);
+check(sum(pairRows, "pf") === sum(pairRows, "pa"), "partnerships: points don't balance");
+const ex = new Set(["ann"]);
+const clean = partnerships(tournaments, { exclude: ex }), hideOnly = partnerships(tournaments, { exclude: ex, dropOpponents: false });
+check(![...clean, ...hideOnly].some((r) => r.players.includes("Ann")), "partnerships: excluded player still in a pair");
+check(sum(clean, "mat") * 2 === sum(careerStats(tournaments, [], { exclude: ex }), "mat"), "partnerships: exclude differs from the player table");
+check(sum(hideOnly, "mat") === pairRows.filter((r) => !r.players.includes("Ann")).reduce((a, r) => a + r.mat, 0), "partnerships: hide-only dropped opponent matches");
 
 console.log(fails ? `\n${fails} FAILURE(S)` : "\nAll simulation checks passed.");
 process.exit(fails ? 1 : 0);

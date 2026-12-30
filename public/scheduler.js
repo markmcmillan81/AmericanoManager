@@ -261,6 +261,47 @@ export function careerStats(tournaments, legacy = [], opts = {}) {
   return [...map.values()];
 }
 
+// ---------- partnerships ----------
+// One row per pair that has played together. opts.exclude: Set of lower-case names whose pairs are left
+// out; opts.dropOpponents (default true) also drops every match they played in. opts.from as above.
+// vsUsual = actual points % minus expected points %. Each match's expectation comes from the four players'
+// own points % in the same set of matches: 50 + 7/8 x (pair's two - opponents' two). The 7/8 undoes the bit
+// of a player's own % that comes from their partners and opponents in an 8-player partner-everyone event.
+// 2 v 1 matches count in the record but not in vsUsual.
+const STRENGTH = 7 / 8;
+export function partnerships(tournaments, opts = {}) {
+  const exclude = opts.exclude || new Set(), dropOpponents = opts.dropOpponents !== false;
+  const key = (n) => n.trim().toLowerCase();
+  const solo = new Map(), pairs = new Map(), games = [];
+  for (const t of tournaments) {
+    if (t.status !== "finished" || (opts.from && (t.date || "") < opts.from)) continue;
+    t.rounds.forEach((round, ri) => round.matches.forEach((m) => {
+      if (!matchDone(m) || matchExcluded(t, m, ri)) return;
+      const a = present(t, m.a, ri).map((s) => t.players[s].trim()), b = present(t, m.b, ri).map((s) => t.players[s].trim());
+      if (dropOpponents && [...a, ...b].some((n) => exclude.has(key(n)))) return;
+      games.push([a, b, m.sa, m.sb], [b, a, m.sb, m.sa]);
+    }));
+  }
+  for (const [us, , pf, pa] of games) for (const n of us) {
+    const r = solo.get(key(n)) || { pf: 0, pa: 0 };
+    r.pf += pf; r.pa += pa; solo.set(key(n), r);
+  }
+  const own = (n) => { const r = solo.get(key(n)); return r.pf + r.pa ? (100 * r.pf) / (r.pf + r.pa) : 50; };
+  for (const [us, them, pf, pa] of games) {
+    if (us.length !== 2 || us.some((n) => exclude.has(key(n)))) continue;
+    const id = us.map(key).sort().join("|");
+    if (!pairs.has(id)) pairs.set(id, { players: [...us], mat: 0, w: 0, d: 0, l: 0, pf: 0, pa: 0, expPts: 0, vsPf: 0, vsPts: 0 });
+    const r = pairs.get(id);
+    r.mat++; r.pf += pf; r.pa += pa;
+    if (pf > pa) r.w++; else if (pf < pa) r.l++; else r.d++;
+    if (them.length === 2) {
+      const exp = 50 + STRENGTH * (own(us[0]) + own(us[1]) - own(them[0]) - own(them[1]));
+      r.expPts += (Math.min(100, Math.max(0, exp)) / 100) * (pf + pa); r.vsPf += pf; r.vsPts += pf + pa;
+    }
+  }
+  return [...pairs.values()].map(({ expPts, vsPf, vsPts, ...r }) => ({ ...r, vsUsual: vsPts ? (100 * (vsPf - expPts)) / vsPts : null }));
+}
+
 // Every finished match as plain names: [{ date, tournament, a:[n,n], b:[n,n], sa, sb }]
 export function allMatches(tournaments, opts = {}) {
   const out = [];

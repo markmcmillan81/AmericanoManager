@@ -225,3 +225,10 @@ td.outrow, .outrow { color: #ff6b6b !important; }
 .admin-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .admin-grid .btn { width: 100%; min-height: 52px; padding: 12px 8px; }
 .admin-grid .btn.wide { grid-column: 1 / -1; }
+/* partnerships table */
+.pairs td.name { white-space: nowrap; }
+.vs-up { color: var(--accent); font-weight: 700; }
+.vs-down { color: #8fb8ff; font-weight: 700; }
+.linkbtn { background: none; border: 0; padding: 6px 4px; color: var(--accent); font: inherit; font-weight: 700; cursor: pointer; }
+.fline-body .check { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-top: 6px; font-size: 15px; cursor: pointer; }
+.fline-body .check input { width: 20px; height: 20px; flex: none; accent-color: var(--accent); }

@@ -1,10 +1,10 @@
 import {
   MIN_PLAYERS, MAX_PLAYERS, validateSetup, recommendedRounds, fairStops, cycleInfo, buildInitialRounds,
   matchDone, roundDone, sittingOut, standings, nextMexicanoRound, meetings, winnersOf, careerStats, shuffle,
-  headToHead, matchPct, ptsPct, outRounds, isOut, fullyOut, partialOut, noShows, matchExcluded, roundsLabel,
+  headToHead, partnerships, matchPct, ptsPct, outRounds, isOut, fullyOut, partialOut, noShows, matchExcluded, roundsLabel,
 } from "./scheduler.js";
 
-const APP_VERSION = "29 Dec 11:00"; // bump on every release so phones can show which version they're running
+const APP_VERSION = "30 Dec 19:27"; // bump on every release so phones can show which version they're running
 
 // ============ state ============
 const $app = document.getElementById("app");
@@ -23,7 +23,8 @@ const S = {
   draft: null,
   swapSel: null,
   statsSort: LS.get("pm.statsSort", { key: "trnWin", dir: -1 }),
-  filters: Object.assign({ minTrn: 0, minMat: 0, exclude: [], only: [], period: "all" }, LS.get("pm.filters", {})),
+  filters: Object.assign({ minTrn: 0, minMat: 0, exclude: [], only: [], period: "all", pairWith: [], minPair: 3, dropOpp: true }, LS.get("pm.filters", {})),
+  pairSort: LS.get("pm.pairSort", { key: "ptsPct", dir: -1 }),
   openPick: null,
   h2h: LS.get("pm.h2h", { a: "", b: "" }),
 };
@@ -152,7 +153,7 @@ function render() {
   document.body.classList.remove("has-tabbar");
   if (page === "new") return renderSetup();
   if (page === "t") return renderTournament(id);
-  if (page === "stats") return id === "h2h" ? renderH2H() : renderStats();
+  if (page === "stats") return id === "h2h" ? renderH2H() : id === "pairs" ? renderPairs() : renderStats();
   if (page === "about") return renderAbout();
   if (page === "live") return renderList("live");
   if (page === "results") return renderList("results");
@@ -193,7 +194,7 @@ function renderHome() {
         <span class="hub-sub">${lastDone ? `Latest: ${esc(lastDone.name)} · ${fmtDate(lastDone.date)}${winnersOf(lastDone).length ? ` · 🏆 ${winnersOf(lastDone).map(esc).join(" &amp; ")}` : ""}` : "No previous results yet"}</span></a>
       <a class="hub-btn" href="#/stats">
         <span class="hub-title">Stats</span>
-        <span class="hub-sub">Player stats, filters and head to head</span></a>
+        <span class="hub-sub">Players, partnerships and head to head</span></a>
       <a class="hub-btn" href="#/about">
         <span class="hub-title">About the club</span>
         <span class="hub-sub">How it all started</span></a>
@@ -615,7 +616,8 @@ function periodFrom(p) {
 }
 const saveFilters = () => LS.set("pm.filters", S.filters);
 function statsTabs(which) {
-  return `<div class="seg" style="margin:4px 0 14px"><button data-act="go" data-href="#/stats" class="${which === "table" ? "on" : ""}">Player stats</button>
+  return `<div class="seg" style="margin:4px 0 14px"><button data-act="go" data-href="#/stats" class="${which === "table" ? "on" : ""}">Players</button>
+    <button data-act="go" data-href="#/stats/pairs" class="${which === "pairs" ? "on" : ""}">Partnerships</button>
     <button data-act="go" data-href="#/stats/h2h" class="${which === "h2h" ? "on" : ""}">Head to head</button></div>`;
 }
 // Names that have played at least one match in the new app (for pickers)
@@ -623,6 +625,28 @@ function appPlayers() {
   return careerStats(S.tournaments.filter((t) => t.status === "finished"), []).filter((r) => r.mat)
     .sort((x, y) => y.mat - x.mat || x.name.localeCompare(y.name)).map((r) => r.name);
 }
+
+// One compact line per player filter; names only appear when that line is opened
+function pickLine({ kind, label, list, none, add, remove, hint, pool, extra = "" }) {
+  const open = S.openPick === kind;
+  return `<div class="fline ${open ? "open" : ""}">
+      <button class="fline-head" data-act="f-open" data-k="${kind}">
+        <span class="fline-label">${label}</span>
+        <span class="fline-val">${list.length ? list.map(esc).join(", ") : `<span class="muted">${none}</span>`}</span>
+        <span class="fline-chev">${open ? "▲" : "▼"}</span></button>
+      ${open ? `<div class="fline-body">
+        ${list.length ? `<div class="chips" style="margin-bottom:8px">${list.map((n) => `<button class="chip on" data-act="${remove}" data-name="${esc(n)}">✕ ${esc(n)}</button>`).join("")}</div>` : ""}
+        <div class="chips">${pool.map((n) => `<button class="chip" data-act="${add}" data-name="${esc(n)}">+ ${esc(n)}</button>`).join("")}</div>
+        <p class="small muted" style="margin:8px 0 0">${hint}</p>
+        ${extra}
+        <button class="btn sm" data-act="f-open" data-k="${kind}" style="margin-top:8px">Done</button></div>` : ""}
+    </div>`;
+}
+const periodLine = () => `<div class="fline"><label class="fline-head static">
+        <span class="fline-label">Period</span>
+        <select data-act="f-period-sel" class="fline-select">${PERIODS.map(([v, l]) => `<option value="${v}" ${S.filters.period === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>`;
+// Filter taps redraw whichever table is showing
+const redrawStats = () => route().id === "pairs" ? renderPairs() : renderStats();
 
 function renderStats() {
   const F = S.filters;
@@ -643,22 +667,6 @@ function renderStats() {
 
   const nActive = (F.period !== "all") + (F.exclude.length > 0) + (F.only.length > 0) + (F.minTrn > 0);
   const pool = appPlayers().filter((p) => !excludeSet.has(p.toLowerCase()) && !onlySet.has(p.toLowerCase()));
-  // one compact line per player filter; names only appear when that line is opened
-  const pickLine = (kind, label, list, none, addAct, removeAct, hint) => {
-    const open = S.openPick === kind;
-    return `<div class="fline ${open ? "open" : ""}">
-      <button class="fline-head" data-act="f-open" data-k="${kind}">
-        <span class="fline-label">${label}</span>
-        <span class="fline-val">${list.length ? list.map(esc).join(", ") : `<span class="muted">${none}</span>`}</span>
-        <span class="fline-chev">${open ? "▲" : "▼"}</span></button>
-      ${open ? `<div class="fline-body">
-        ${list.length ? `<div class="chips" style="margin-bottom:8px">${list.map((n) => `<button class="chip on" data-act="${removeAct}" data-name="${esc(n)}">✕ ${esc(n)}</button>`).join("")}</div>` : ""}
-        <div class="chips">${pool.map((n) => `<button class="chip" data-act="${addAct}" data-name="${esc(n)}">+ ${esc(n)}</button>`).join("")}</div>
-        <p class="small muted" style="margin:8px 0 0">${hint}</p>
-        <button class="btn sm" data-act="f-open" data-k="${kind}" style="margin-top:8px">Done</button></div>` : ""}
-    </div>`;
-  };
-
   $app.innerHTML = `${backBar("#/")}
     <h1>Stats</h1>
     ${statsTabs("table")}
@@ -669,11 +677,9 @@ function renderStats() {
           <button class="btn sm ghost" data-act="f-step" data-k="minTrn" data-d="-1" ${F.minTrn <= 0 ? "disabled" : ""}>−</button>
           <strong>${F.minTrn ? F.minTrn + "+" : "Any"}</strong>
           <button class="btn sm ghost" data-act="f-step" data-k="minTrn" data-d="1">+</button></span></div></div>
-      <div class="fline"><label class="fline-head static">
-        <span class="fline-label">Period</span>
-        <select data-act="f-period-sel" class="fline-select">${PERIODS.map(([v, l]) => `<option value="${v}" ${F.period === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
-      ${pickLine("only", "Matches with", F.only, "Anyone", "f-only", "f-unonly", "Only matches these players were in, as partner or opponent, e.g. pick yourself.")}
-      ${pickLine("exclude", "Matches excluding", F.exclude, "No one", "f-ex", "f-unex", "Every match these players were in is taken out and the table recalculated.")}
+      ${periodLine()}
+      ${pickLine({ kind: "only", label: "Matches with", list: F.only, none: "Anyone", add: "f-only", remove: "f-unonly", pool, hint: "Only matches these players were in, as partner or opponent, e.g. pick yourself." })}
+      ${pickLine({ kind: "exclude", label: "Matches excluding", list: F.exclude, none: "No one", add: "f-ex", remove: "f-unex", pool, hint: "Every match these players were in is taken out and the table recalculated." })}
       ${nActive ? `<div class="fline"><button class="fline-head clear" data-act="f-clear">Clear all filters</button></div>` : ""}
     </div>
     ${rows.length ? `<div class="table-wrap"><table class="stats">
@@ -686,6 +692,56 @@ function renderStats() {
     <h2>Backup</h2>
     <div class="row"><button class="btn" data-act="export-json">Download everything (JSON)</button>
       <button class="btn" data-act="export-csv">Download all matches (CSV)</button></div>`;
+}
+
+const signed = (x) => (Math.abs(x) < 0.05 ? "0.0" : (x > 0 ? "+" : "−") + Math.abs(x).toFixed(1));
+function renderPairs() {
+  const F = S.filters;
+  const low = (n) => n.toLowerCase();
+  const excludeSet = new Set(F.exclude.map(low)), withSet = new Set(F.pairWith.map(low));
+  const all = partnerships(S.tournaments, { exclude: excludeSet, dropOpponents: F.dropOpp, from: periodFrom(F.period) })
+    .filter((r) => !withSet.size || r.players.some((n) => withSet.has(low(n))))
+    .map((r) => {
+      // picked players come first, so the list is easy to scan
+      const players = [...r.players].sort((x, y) => withSet.has(low(y)) - withSet.has(low(x)) || x.localeCompare(y));
+      return { ...r, players, name: players.join(" & "), winPct: matchPct(r), ptsPct: ptsPct(r) };
+    });
+  const rows = all.filter((r) => r.mat >= F.minPair);
+  const hidden = all.length - rows.length;
+  const { key, dir } = S.pairSort;
+  rows.sort((a, b) => {
+    if (key === "name") return a.name.localeCompare(b.name) * dir;
+    if (a[key] == null || b[key] == null) return (a[key] == null) - (b[key] == null); // no figure: always last
+    return (a[key] - b[key]) * dir || b.mat - a.mat || a.name.localeCompare(b.name);
+  });
+  const cols = [["name", "Pair"], ["mat", "Mat"], ["ptsPct", "Pts %"], ["vsUsual", "vs usual"], ["winPct", "Match %"], ["w", "W"], ["d", "D"], ["l", "L"], ["pf", "Pts+"], ["pa", "Pts−"]];
+  const cell = (r, k) => k === "ptsPct" ? r[k].toFixed(1) + "%" : k === "winPct" ? r[k] + "%"
+    : k === "vsUsual" ? (r[k] == null ? "–" : `<span class="${r[k] >= 0.05 ? "vs-up" : r[k] <= -0.05 ? "vs-down" : ""}">${signed(r[k])}</span>`) : r[k];
+  const pool = appPlayers().filter((p) => !excludeSet.has(low(p)) && !withSet.has(low(p)));
+  const active = F.period !== "all" || F.exclude.length || F.pairWith.length || F.minPair !== 3 || !F.dropOpp;
+  $app.innerHTML = `${backBar("#/")}
+    <h1>Stats</h1>
+    ${statsTabs("pairs")}
+    <div class="filterbox">
+      <div class="fline"><div class="fline-head static">
+        <span class="fline-label">Min matches</span>
+        <span class="fline-val stepper-inline">
+          <button class="btn sm ghost" data-act="f-minpair" data-v="${F.minPair - 1}" aria-label="Fewer" ${F.minPair <= 1 ? "disabled" : ""}>−</button>
+          <strong>${F.minPair > 1 ? F.minPair + "+" : "All"}</strong>
+          <button class="btn sm ghost" data-act="f-minpair" data-v="${F.minPair + 1}" aria-label="More">+</button></span></div></div>
+      ${periodLine()}
+      ${pickLine({ kind: "pairWith", label: "Pairs including", list: F.pairWith, none: "Anyone", add: "f-pw", remove: "f-unpw", pool, hint: "Only pairs with at least one of these players in them." })}
+      ${pickLine({ kind: "exclude", label: "Excluding", list: F.exclude, none: "No one", add: "f-ex", remove: "f-unex", pool,
+        hint: F.dropOpp ? "Every match these players were in is taken out, as partner or opponent." : "Only their own pairs are hidden. Matches against them still count.",
+        extra: `<label class="check"><input type="checkbox" data-act="f-dropopp" ${F.dropOpp ? "checked" : ""}> Also drop matches against them</label>` })}
+      ${active ? `<div class="fline"><button class="fline-head clear" data-act="f-clear-pairs">Clear all filters</button></div>` : ""}
+    </div>
+    <p class="small muted">${rows.length} pair${rows.length === 1 ? "" : "s"}${hidden ? ` · ${hidden} hidden with fewer than ${F.minPair} matches <button class="linkbtn" data-act="f-minpair" data-v="1">Show all</button>` : ""}</p>
+    ${rows.length ? `<div class="table-wrap"><table class="stats pairs">
+      <tr>${cols.map(([k, l]) => `<th class="${k === "name" ? "l " : ""}${k === key ? "sorted" : ""}" data-act="sort-pairs" data-k="${k}">${l}${k === key ? (dir < 0 ? " ↓" : " ↑") : ""}</th>`).join("")}</tr>
+      ${rows.map((r) => `<tr><td class="name l">${r.players.map(esc).join(" &amp; ")}</td>${cols.slice(1).map(([k]) => `<td>${cell(r, k)}</td>`).join("")}</tr>`).join("")}
+    </table></div>` : `<div class="card"><p class="muted" style="margin:0">No pairs match these filters.</p></div>`}
+    <p class="small muted">Tap a column to sort. Match % counts a draw as half. <strong>vs usual</strong> = the pair's Pts % compared with what all four players' own Pts % would predict. +3.0 means they win 3 more points in every 100 than expected. With only a few matches together it can swing a lot.</p>`;
 }
 
 function renderH2H() {
@@ -886,20 +942,30 @@ document.addEventListener("click", async (e) => {
       LS.set("pm.statsSort", S.statsSort);
       return renderStats();
     }
+    case "sort-pairs": {
+      const k = el.dataset.k;
+      S.pairSort = { key: k, dir: S.pairSort.key === k ? -S.pairSort.dir : (k === "name" ? 1 : -1) };
+      LS.set("pm.pairSort", S.pairSort);
+      return renderPairs();
+    }
     case "go": replaceNav = true; location.hash = el.dataset.href; return;
     case "back": {
       const target = navStack.length > 1 ? navStack[navStack.length - 2] : el.dataset.parent;
       if (navStack.length <= 1) { replaceNav = true; navStack[0] = target; }
       location.hash = target; return;
     }
-    case "f-open": S.openPick = S.openPick === el.dataset.k ? null : el.dataset.k; return renderStats();
-    case "f-clear": S.filters = { minTrn: 0, minMat: 0, exclude: [], only: [], period: "all" }; S.openPick = null; saveFilters(); return renderStats();
+    case "f-open": S.openPick = S.openPick === el.dataset.k ? null : el.dataset.k; return redrawStats();
+    case "f-pw": S.filters.pairWith = [...S.filters.pairWith, el.dataset.name]; saveFilters(); return renderPairs();
+    case "f-unpw": S.filters.pairWith = S.filters.pairWith.filter((n) => n !== el.dataset.name); saveFilters(); return renderPairs();
+    case "f-minpair": S.filters.minPair = Math.max(1, +el.dataset.v); saveFilters(); return renderPairs();
+    case "f-clear-pairs": Object.assign(S.filters, { exclude: [], period: "all", pairWith: [], minPair: 3, dropOpp: true }); S.openPick = null; saveFilters(); return renderPairs();
+    case "f-clear": Object.assign(S.filters, { minTrn: 0, minMat: 0, exclude: [], only: [], period: "all" }); S.openPick = null; saveFilters(); return renderStats();
     case "f-only": S.filters.only = [...(S.filters.only || []), el.dataset.name]; saveFilters(); return renderStats();
     case "f-unonly": S.filters.only = S.filters.only.filter((n) => n !== el.dataset.name); saveFilters(); return renderStats();
     case "f-step": { const k = el.dataset.k; S.filters[k] = Math.max(0, S.filters[k] + +el.dataset.d); saveFilters(); return renderStats(); }
-    case "f-period": S.filters.period = el.dataset.v; saveFilters(); return renderStats();
-    case "f-ex": S.filters.exclude = [...S.filters.exclude, el.dataset.name]; saveFilters(); return renderStats();
-    case "f-unex": S.filters.exclude = S.filters.exclude.filter((n) => n !== el.dataset.name); saveFilters(); return renderStats();
+    case "f-period": S.filters.period = el.dataset.v; saveFilters(); return redrawStats();
+    case "f-ex": S.filters.exclude = [...S.filters.exclude, el.dataset.name]; saveFilters(); return redrawStats();
+    case "f-unex": S.filters.exclude = S.filters.exclude.filter((n) => n !== el.dataset.name); saveFilters(); return redrawStats();
     case "h2h-pick": S.h2h = { a: S.h2h.a, b: el.dataset.name }; LS.set("pm.h2h", S.h2h); renderH2H(); window.scrollTo(0, 0); return;
     case "export-json": return download(`padel-backup-${today()}.json`, JSON.stringify({ exportedAt: new Date().toISOString(), tournaments: S.tournaments }, null, 1), "application/json");
     case "export-csv": return exportCsv();
@@ -919,7 +985,8 @@ document.addEventListener("input", (e) => {
 document.addEventListener("change", (e) => {
   const act = e.target.dataset.act;
   if (act === "rm-from") { const t = findT(S.rm.id); const f = parseInt(e.target.value, 10); if (Number.isFinite(f)) { S.rm.rounds = new Set(Array.from({ length: Math.max(t.totalRounds, t.rounds.length) - f }, (_, k) => f + k)); drawRemove(); } return; }
-  if (act === "f-period-sel") { S.filters.period = e.target.value; saveFilters(); return renderStats(); }
+  if (act === "f-period-sel") { S.filters.period = e.target.value; saveFilters(); return redrawStats(); }
+  if (act === "f-dropopp") { S.filters.dropOpp = e.target.checked; saveFilters(); return renderPairs(); }
   if (act === "h2h-a") { S.h2h = { a: e.target.value, b: S.h2h.b === e.target.value ? "" : S.h2h.b }; LS.set("pm.h2h", S.h2h); return renderH2H(); }
   if (act === "h2h-b") { S.h2h = { ...S.h2h, b: e.target.value }; LS.set("pm.h2h", S.h2h); return renderH2H(); }
   if (e.target.dataset.bind && route().page === "new") renderSetup(); });
