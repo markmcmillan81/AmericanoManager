@@ -1,10 +1,10 @@
 import {
   MIN_PLAYERS, MAX_PLAYERS, validateSetup, recommendedRounds, fairStops, cycleInfo, buildInitialRounds,
   matchDone, roundDone, sittingOut, standings, nextMexicanoRound, meetings, winnersOf, careerStats, shuffle,
-  headToHead, partnerships, matchPct, ptsPct, outRounds, isOut, fullyOut, partialOut, noShows, matchExcluded, roundsLabel,
+  headToHead, partnerships, ratingsBefore, expectedScore, matchPct, ptsPct, outRounds, isOut, fullyOut, partialOut, noShows, matchExcluded, roundsLabel,
 } from "./scheduler.js";
 
-const APP_VERSION = "30 Dec 19:27"; // bump on every release so phones can show which version they're running
+const APP_VERSION = "30 Dec 19:48"; // bump on every release so phones can show which version they're running
 
 // ============ state ============
 const $app = document.getElementById("app");
@@ -369,16 +369,19 @@ function renderTournament(id) {
       enterkeyhint="next" data-r="${ri}" data-m="${mi}" data-side="${side}" value="${has ? v : ""}" aria-label="Score">`;
     return `<button data-act="need-admin" data-msg="enter results" class="${has ? "set" : ""}" ${t.status === "live" ? "" : "disabled"}>${has ? v : "–"}</button>`;
   };
+  const ratings = ratingsBefore(t, S.tournaments);
+  const expBox = (e, side) => e ? `<span class="exp" title="Expected score" aria-label="Expected ${e[side]}">${e[side]}</span>` : "";
+  const anyExp = t.rounds.some((r, ri) => r.matches.some((m) => expectedScore(t, m, ri, ratings)));
   const roundsHtml = t.rounds.map((round, ri) => {
     const sit = sittingOut(t, round);
     return `<div class="round" id="r${ri}">
       <div class="round-head"><h3>Round ${ri + 1}</h3><span class="rstat">${roundStat(round, ri, firstOpen)}</span></div>
       ${round.matches.map((m, mi) => {
-        const done = matchDone(m);
+        const done = matchDone(m), e = expectedScore(t, m, ri, ratings);
         const aw = done && m.sa > m.sb, bw = done && m.sb > m.sa;
         return `<div class="match" id="m${ri}-${mi}"><div class="court">Court ${m.court}</div>
           <div class="side ${aw ? "win" : ""}">${sideNames(t, m.a, ri)}</div>
-          <div class="score">${scoreBox(m, ri, mi, "a")}${scoreBox(m, ri, mi, "b")}</div>
+          <div class="score">${expBox(e, "a")}${scoreBox(m, ri, mi, "a")}${scoreBox(m, ri, mi, "b")}${expBox(e, "b")}</div>
           <div class="side b ${bw ? "win" : ""}">${sideNames(t, m.b, ri)}</div>
           ${matchExcluded(t, m, ri) ? `<div class="court" style="text-align:center">2 v 1 — not counted in the result</div>` : ""}</div>`;
       }).join("")}
@@ -396,6 +399,7 @@ function renderTournament(id) {
 
     <div id="pane-matches" ${tab === "matches" ? "" : "hidden"}>
       ${canEdit ? `<p class="small muted" style="margin:10px 0 0">Tap a score box and type. ${t.scoring.fixedTotal ? `The other side fills in automatically and` : `Then`} the cursor moves on to the next match. Tap ✓ to close the keypad.</p>` : ""}
+      ${anyExp ? `<p class="small muted" style="margin:10px 0 0">Small grey numbers are the expected score, from everyone's results before this tournament. New players count as 50%.</p>` : ""}
       ${roundsHtml}
       ${needNext && isAdmin() ? `<button class="btn primary big" data-act="next-round" data-id="${t.id}">Draw round ${t.rounds.length + 1}</button>` : ""}
       ${pending}

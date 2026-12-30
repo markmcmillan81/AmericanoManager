@@ -269,6 +269,25 @@ export function careerStats(tournaments, legacy = [], opts = {}) {
 // of a player's own % that comes from their partners and opponents in an 8-player partner-everyone event.
 // 2 v 1 matches count in the record but not in vsUsual.
 const STRENGTH = 7 / 8;
+const expectedPct = (a1, a2, b1, b2) => Math.min(100, Math.max(0, 50 + STRENGTH * (a1 + a2 - b1 - b2)));
+
+// Each player's points % going into tournament t: finished tournaments before it only, so an old result is
+// never "predicted" using itself. Players with no earlier results are left out (treated as 50%).
+export function ratingsBefore(t, tournaments) {
+  const earlier = tournaments.filter((o) => o.id !== t.id && o.status === "finished"
+    && ((o.date || "") < (t.date || "") || (o.date === t.date && o.finishedAt && o.finishedAt < (t.finishedAt || Infinity))));
+  return new Map(careerStats(earlier).filter((r) => r.pf + r.pa > 0).map((r) => [r.name.toLowerCase(), (100 * r.pf) / (r.pf + r.pa)]));
+}
+// Expected score in whole points, always adding up to the target. null when it doesn't apply:
+// scores that don't add up to a fixed number of points, or 2 v 1 matches.
+export function expectedScore(t, m, ri, ratings) {
+  if (!t.scoring?.fixedTotal || t.scoring.unit !== "points") return null;
+  const a = present(t, m.a, ri), b = present(t, m.b, ri);
+  if (a.length !== 2 || b.length !== 2) return null;
+  const own = (s) => ratings.get(t.players[s].trim().toLowerCase()) ?? 50;
+  const ea = Math.round((expectedPct(own(a[0]), own(a[1]), own(b[0]), own(b[1])) / 100) * t.scoring.target);
+  return { a: ea, b: t.scoring.target - ea };
+}
 export function partnerships(tournaments, opts = {}) {
   const exclude = opts.exclude || new Set(), dropOpponents = opts.dropOpponents !== false;
   const key = (n) => n.trim().toLowerCase();
@@ -295,8 +314,7 @@ export function partnerships(tournaments, opts = {}) {
     r.mat++; r.pf += pf; r.pa += pa;
     if (pf > pa) r.w++; else if (pf < pa) r.l++; else r.d++;
     if (them.length === 2) {
-      const exp = 50 + STRENGTH * (own(us[0]) + own(us[1]) - own(them[0]) - own(them[1]));
-      r.expPts += (Math.min(100, Math.max(0, exp)) / 100) * (pf + pa); r.vsPf += pf; r.vsPts += pf + pa;
+      r.expPts += (expectedPct(own(us[0]), own(us[1]), own(them[0]), own(them[1])) / 100) * (pf + pa); r.vsPf += pf; r.vsPts += pf + pa;
     }
   }
   return [...pairs.values()].map(({ expPts, vsPf, vsPts, ...r }) => ({ ...r, vsUsual: vsPts ? (100 * (vsPf - expPts)) / vsPts : null }));

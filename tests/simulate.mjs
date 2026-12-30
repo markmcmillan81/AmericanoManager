@@ -1,7 +1,7 @@
 // Plays every combination of format / team mode / player count with random scores and
 // checks the rules hold. Run: node tests/simulate.mjs
 import {
-  buildInitialRounds, nextMexicanoRound, standings, careerStats, recommendedRounds, validateSetup, cycleInfo, meetings, sittingOut, roundDone, partnerships,
+  buildInitialRounds, nextMexicanoRound, standings, careerStats, recommendedRounds, validateSetup, cycleInfo, meetings, sittingOut, roundDone, partnerships, ratingsBefore, expectedScore,
 } from "../public/scheduler.js";
 
 let fails = 0;
@@ -68,6 +68,16 @@ const clean = partnerships(tournaments, { exclude: ex }), hideOnly = partnership
 check(![...clean, ...hideOnly].some((r) => r.players.includes("Ann")), "partnerships: excluded player still in a pair");
 check(sum(clean, "mat") * 2 === sum(careerStats(tournaments, [], { exclude: ex }), "mat"), "partnerships: exclude differs from the player table");
 check(sum(hideOnly, "mat") === pairRows.filter((r) => !r.players.includes("Ann")).reduce((a, r) => a + r.mat, 0), "partnerships: hide-only dropped opponent matches");
+
+// expected scores: whole points that add up to the target, level for newcomers, blank for 2 v 1
+const live = { id: "live", date: "2026-11-12", status: "live", scoring: { unit: "points", target: 24, fixedTotal: true }, players: ["A", "B", "C", "D"], totalRounds: 1, rounds: [{ matches: [{ court: 1, a: [0, 1], b: [2, 3], sa: null, sb: null }] }] };
+const ko = live.rounds[0].matches[0];
+const exp = (r, t = live) => expectedScore(t, ko, 0, new Map(Object.entries(r)));
+check(exp({}).a === 12 && exp({}).b === 12, "expected: newcomers should be 12-12");
+check(exp({ a: 60.9, b: 53.2, c: 38.2, d: 46.1 }).a === 18 && exp({ a: 60.9, b: 53.2, c: 38.2, d: 46.1 }).b === 6, "expected: worked example should be 18-6");
+check(exp({ a: 99, b: 99, c: 1, d: 1 }).b === 0, "expected: should stop at 0");
+check(exp({}, { ...live, out: { 0: [0] } }) === null, "expected: 2 v 1 should be blank");
+check(ratingsBefore({ ...live, date: "2026-11-11" }, tournaments).size === 0 && ratingsBefore(live, tournaments).size === 8, "expected: must only use earlier tournaments");
 
 console.log(fails ? `\n${fails} FAILURE(S)` : "\nAll simulation checks passed.");
 process.exit(fails ? 1 : 0);

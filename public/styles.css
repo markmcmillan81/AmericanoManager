@@ -232,3 +232,6 @@ td.outrow, .outrow { color: #ff6b6b !important; }
 .linkbtn { background: none; border: 0; padding: 6px 4px; color: var(--accent); font: inherit; font-weight: 700; cursor: pointer; }
 .fline-body .check { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-top: 6px; font-size: 15px; cursor: pointer; }
 .fline-body .check input { width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
+/* expected score, either side of the real one */
+.exp { min-width: 17px; text-align: center; font-size: 13px; font-weight: 500; color: #8a8a8a; font-variant-numeric: tabular-nums; }
+@media (max-width: 374px) { .score { gap: 4px; } .score button, .score input.score-in { width: 40px; } .side { font-size: 14px; } .match { gap: 6px; padding: 10px 8px; } }

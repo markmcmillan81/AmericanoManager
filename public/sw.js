@@ -2,7 +2,7 @@
 // Pages and code: try the network, but if it hasn't answered within 3 seconds use the saved
 // copy (and keep fetching in the background so the next open is up to date).
 // Data (/api) is never cached here — the app keeps its own copy of scores.
-const CACHE = "padel-app-v31";
+const CACHE = "padel-app-v32";
 const SHELL = ["./", "index.html", "app.js", "scheduler.js", "schedules.js", "styles.css", "history.json", "manifest.webmanifest", "icons/icon-192.png"];
 const TIMEOUT_MS = 3000;
 
